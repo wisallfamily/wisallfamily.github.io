@@ -171,23 +171,42 @@ progress();
 
 /* التسجيل بالصوت وتحويله إلى نص — لا يُحفظ أي صوت */
 var SR=window.SpeechRecognition||window.webkitSpeechRecognition, rec=null, activeBtn=null;
-if(!SR){document.body.classList.add('nomic');el('howto').textContent='يمكنك الكتابة، أو استخدام زر المايك 🎤 في لوحة مفاتيح جوالك للتحدث بدل الكتابة. جميع الأسئلة اختيارية.';}
-function stopRec(){if(rec){try{rec.stop();}catch(e){}}}
+var UA=navigator.userAgent||'';
+var IOS=/iPhone|iPad|iPod/.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+var IOS_OTHER=IOS&&/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|FBAN|FBAV|Instagram|Snapchat|Line\//.test(UA);
+var KB='استخدم زر المايك 🎤 في لوحة مفاتيح جوالك';
+if(!SR||IOS_OTHER){
+  document.body.classList.add('nomic');
+  el('howto').textContent=IOS_OTHER?'للتسجيل بالصوت افتح الرابط في متصفح Safari، أو '+KB+'. جميع الأسئلة اختيارية.':'يمكنك الكتابة، أو '+KB+' للتحدث بدل الكتابة. جميع الأسئلة اختيارية.';
+}
+function stopRec(){if(rec){rec._user=true;try{rec.stop();}catch(e){}}}
 function resetBtn(b){if(!b)return;b.classList.remove('rec');b.querySelector('.lbl').textContent='سجّل بصوتك';}
+function setSt(st,msg,err){st.className='mstat'+(err?' err':'');st.textContent=msg;}
 Array.prototype.forEach.call(document.querySelectorAll('.mic'),function(btn){
   btn.addEventListener('click',function(){
     if(!SR)return;
     if(activeBtn===btn){stopRec();return;}
     if(rec){stopRec();}
     var k=btn.getAttribute('data-for'), t=el(k), st=el('st-'+k);
-    var base=t.value.replace(/\s+$/,''), finals='';
-    rec=new SR(); rec.lang='ar-SA'; rec.continuous=true; rec.interimResults=true;
-    activeBtn=btn; btn.classList.add('rec'); btn.querySelector('.lbl').textContent='إيقاف التسجيل'; st.className='mstat'; st.textContent='تحدّث الآن…';
-    rec.onresult=function(e){var interim='';for(var i=e.resultIndex;i<e.results.length;i++){var r=e.results[i];if(r.isFinal)finals+=(finals?' ':'')+r[0].transcript.trim();else interim+=r[0].transcript;}
-      var txt=finals+(interim?(finals?' ':'')+interim:''); t.value=base+(base&&txt?' ':'')+txt; grow(t); progress();};
-    rec.onerror=function(e){st.className='mstat err';st.textContent=(e.error==='not-allowed'||e.error==='service-not-allowed')?'يُرجى السماح باستخدام المايك من إعدادات المتصفح، أو استخدم زر المايك في لوحة المفاتيح.':(e.error==='no-speech'?'لم يُلتقط صوت، حاول مرة أخرى.':'تعذّر التسجيل، يمكنك الكتابة أو استخدام زر المايك في لوحة المفاتيح.');};
-    rec.onend=function(){resetBtn(btn); if(st.className.indexOf('err')<0)st.textContent=t.value.trim()?'تمت إضافة النص، ويمكنك تعديله.':''; if(activeBtn===btn){activeBtn=null;rec=null;} save();};
-    try{rec.start();}catch(e){resetBtn(btn);activeBtn=null;rec=null;}
+    var committed=t.value.replace(/\s+$/,''), pending='', started=false, heard=false, failed=false;
+    function show(){t.value=committed+(committed&&pending?' ':'')+pending;grow(t);progress();}
+    var r=new SR(); rec=r; r.lang='ar-SA'; r.continuous=!IOS; r.interimResults=true; r.maxAlternatives=1;
+    activeBtn=btn; btn.classList.add('rec'); btn.querySelector('.lbl').textContent='إيقاف التسجيل'; setSt(st,'جارٍ تشغيل المايك…');
+    var watchdog=setTimeout(function(){if(!started&&rec===r){failed=true;setSt(st,'تعذّر تشغيل التسجيل في هذا المتصفح، '+KB+'.',true);try{r.abort();}catch(e){}}},4000);
+    r.onstart=function(){started=true;clearTimeout(watchdog);setSt(st,'تحدّث الآن… ثم اضغط «إيقاف التسجيل»');};
+    r.onresult=function(e){pending='';for(var i=e.resultIndex;i<e.results.length;i++){var x=e.results[i],tx=(x[0]&&x[0].transcript||'').trim();if(!tx)continue;heard=true;if(x.isFinal){committed+=(committed?' ':'')+tx;}else{pending+=(pending?' ':'')+tx;}}show();};
+    r.onerror=function(e){failed=true;clearTimeout(watchdog);
+      var m=(e.error==='not-allowed'||e.error==='service-not-allowed')?(IOS?'يُرجى السماح باستخدام المايك، والتأكد من تفعيل «الإملاء» من الإعدادات ← عام ← لوحة المفاتيح، أو '+KB+'.':'يُرجى السماح باستخدام المايك من إعدادات المتصفح، أو '+KB+'.')
+        :(e.error==='no-speech'?'لم يُلتقط صوت، حاول مرة أخرى وتحدّث بوضوح.':(e.error==='network'?'التسجيل يحتاج اتصالًا بالإنترنت، تأكد من اتصالك أو '+KB+'.':(e.error==='aborted'?st.textContent:'تعذّر التسجيل، '+KB+'.')));
+      setSt(st,m,true);};
+    r.onend=function(){clearTimeout(watchdog);
+      if(pending){committed+=(committed?' ':'')+pending;pending='';show();}
+      resetBtn(btn);
+      if(!failed){ if(heard)setSt(st,'تمت إضافة النص، ويمكنك تعديله'+(IOS?' أو الضغط مجددًا للمتابعة.':'.'));
+        else if(started)setSt(st,'لم يُلتقط صوت. '+(IOS?'تأكد من تفعيل «الإملاء» في إعدادات الجوال، أو '+KB+'.':'حاول مرة أخرى، أو '+KB+'.'),true);
+        else setSt(st,'تعذّر تشغيل التسجيل في هذا المتصفح، '+KB+'.',true); }
+      if(rec===r){activeBtn=null;rec=null;} save();};
+    try{r.start();}catch(err){clearTimeout(watchdog);resetBtn(btn);activeBtn=null;rec=null;setSt(st,'تعذّر تشغيل التسجيل، '+KB+'.',true);}
   });
 });
 
